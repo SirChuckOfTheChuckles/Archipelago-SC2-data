@@ -1,0 +1,93 @@
+# Generate with Archipelago client PR #108. Play with data PR #153 installed.
+# Every mission is open from the start. This seed is for checking deposits.
+name: ResourceNodeTest
+game: Starcraft 2
+Starcraft 2:
+  accessibility: minimal
+  game_difficulty: casual
+  required_tactics: chaos
+  enable_race_swap: shuffle_all
+  mission_order: custom
+  all_in_map: ground
+  take_over_ai_allies: false
+  grant_story_tech: grant
+  stability_features:
+    - Item re-inclusions
+
+  # Five starting copies at 10% each give a 50% increase to both resource types.
+  # Set both values to 0 and regenerate for a baseline run.
+  mineral_field_percent_per_item: 10
+  vespene_geyser_percent_per_item: 10
+  filler_items_distribution:
+    Additional Starting Minerals: 1
+  start_inventory:
+    Mineral Field Size: 5
+    Vespene Geyser Size: 5
+    Infested Banshee: 1
+    Progressive Zerg Flyer Attack: 3
+    Progressive Zerg Flyer Carapace: 3
+
+  custom_mission_order:
+    Resource Node Tests:
+      goal: true
+      All-In (Zerg):
+        type: column
+        size: 1
+        mission_pool: ["All-In (Zerg)"]
+      All-In (Protoss):
+        type: column
+        size: 1
+        mission_pool: ["All-In (Protoss)"]
+      Forbidden Weapon:
+        type: column
+        size: 1
+        mission_pool: ["Forbidden Weapon (Protoss)"]
+      In Utter Darkness:
+        type: column
+        size: 1
+        mission_pool: ["In Utter Darkness (Protoss)"]
+      Rendezvous:
+        type: column
+        size: 1
+        mission_pool: ["Rendezvous (Zerg)"]
+        goal: true
+      Planetfall:
+        type: column
+        size: 1
+        mission_pool: ["Planetfall (Zerg)"]
+      Dark Whispers:
+        type: column
+        size: 1
+        mission_pool: ["Dark Whispers (Protoss)"]
+      Ghosts in the Fog:
+        type: column
+        size: 1
+        mission_pool: ["Ghosts in the Fog (Protoss)"]
+      The Spear of Adun:
+        type: column
+        size: 1
+        mission_pool: ["The Spear of Adun (Protoss)"]
+      Temple of Unification:
+        type: column
+        size: 1
+        mission_pool: ["Temple of Unification (Protoss)"]
+      Steps of the Rite:
+        type: column
+        size: 1
+        mission_pool: ["Steps of the Rite (Protoss)"]
+      Salvation:
+        type: column
+        size: 1
+        mission_pool: ["Salvation (Protoss)"]
+      Sudden Strike:
+        type: column
+        size: 1
+        mission_pool: ["Sudden Strike (Terran)"]
+      Enemy Intelligence:
+        type: column
+        size: 1
+        mission_pool: ["Enemy Intelligence (Terran)"]
+      Night Terrors:
+        type: column
+        size: 1
+        mission_pool: ["Night Terrors (Terran)"]
