@@ -61,6 +61,7 @@ include "Mutators/AP_Triggers_GhostSpawn"
 include "Mutators/AP_Triggers_NydusNetwork"
 include "Mutators/AP_Triggers_MutatorUI"
 include "Libraries/AP_Triggers_VictoryScreen"
+include "MapData/AP_Triggers_MapRecorder"
 
 void libABFE498B_InitCustomScript () {
 }
@@ -2222,6 +2223,7 @@ bool libABFE498B_gt_AP_Triggers_PatchesInit_Func (bool testConds, bool runAction
     AP_Triggers_ItemDatabaseInit();
     AP_Triggers_MutatorUI_Init();
     AP_Triggers_VictoryScreenInit();
+    AP_MapRecorder_init();
     TriggerExecute(lib6EE41A55_gt_AP_Patches_Constructor, true, false);
     return true;
 }

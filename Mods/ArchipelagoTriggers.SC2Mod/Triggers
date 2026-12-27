@@ -36,6 +36,7 @@
                 AP_Triggers_ItemDatabaseInit();
                 AP_Triggers_MutatorUI_Init();
                 AP_Triggers_VictoryScreenInit();
+                AP_MapRecorder_init();
             </ScriptCode>
         </Element>
         <Element Type="FunctionCall" Id="D06FE85F">
@@ -68,6 +69,7 @@
                 include &quot;Mutators/AP_Triggers_NydusNetwork&quot;
                 include &quot;Mutators/AP_Triggers_MutatorUI&quot;
                 include &quot;Libraries/AP_Triggers_VictoryScreen&quot;
+                include &quot;MapData/AP_Triggers_MapRecorder&quot;
             </ScriptCode>
         </Element>
         <Element Type="Category" Id="323FB199">

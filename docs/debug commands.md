@@ -25,6 +25,7 @@ Generic: These commands can be used in any Archipelago SC2 mission
 -makehero x: Create the hero unit x and register it with the hero system. Works with Kerrigan, Nova, Artanis
 -revive, -r: Revives your heroes instantly. Currently works with Kerrigan, Nova, Artanis and Xel'Naga Kerrigan in Amon's Fall
 -win: Ends the mission in victory, granting the victory location
+-rec: Opens the map recorder, used to record fleet routes and zones for mutators. See "map recorder.md"
 
 
 Semi-generic: These commands are not implemented in every single mission, but they are shared across multiple missions where they make sense

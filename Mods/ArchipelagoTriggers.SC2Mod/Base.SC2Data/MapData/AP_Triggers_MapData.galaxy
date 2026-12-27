@@ -1,0 +1,76 @@
+// Hand-authored map data for mutators: one patrol route plus safe zones and fortification spots.
+// Holds the data for the current map only. Filled from AP_Triggers_MapDataTable, or by the map recorder.
+include "TriggerLibs/natives"
+
+// Constants
+const int AP_MapData_MAX_WAYPOINTS = 64;
+const int AP_MapData_MAX_ZONES = 32;
+const int AP_MapData_KIND_SAFE = 0;
+const int AP_MapData_KIND_FORT = 1;
+
+// Globals
+int AP_MapData_routeCount = 0;
+fixed[AP_MapData_MAX_WAYPOINTS + 1] AP_MapData_routeX;
+fixed[AP_MapData_MAX_WAYPOINTS + 1] AP_MapData_routeY;
+
+// Zones are indexed by [kind][index]. All indices start at 1.
+int[2] AP_MapData_zoneCount;
+fixed[2][AP_MapData_MAX_ZONES + 1] AP_MapData_zoneX;
+fixed[2][AP_MapData_MAX_ZONES + 1] AP_MapData_zoneY;
+fixed[2][AP_MapData_MAX_ZONES + 1] AP_MapData_zoneRadius;
+// Direction the defenses face in degrees. Only used by fortifications.
+fixed[2][AP_MapData_MAX_ZONES + 1] AP_MapData_zoneFacing;
+
+// Functions
+void AP_MapData_clearRoute() {
+    AP_MapData_routeCount = 0;
+}
+
+void AP_MapData_clearZones(int kind) {
+    AP_MapData_zoneCount[kind] = 0;
+}
+
+void AP_MapData_clear() {
+    AP_MapData_clearRoute();
+    AP_MapData_clearZones(AP_MapData_KIND_SAFE);
+    AP_MapData_clearZones(AP_MapData_KIND_FORT);
+}
+
+bool AP_MapData_addWaypoint(fixed x, fixed y) {
+    if (AP_MapData_routeCount >= AP_MapData_MAX_WAYPOINTS) {
+        return false;
+    }
+    AP_MapData_routeCount += 1;
+    AP_MapData_routeX[AP_MapData_routeCount] = x;
+    AP_MapData_routeY[AP_MapData_routeCount] = y;
+    return true;
+}
+
+bool AP_MapData_addZone(int kind, fixed x, fixed y, fixed radius, fixed facing) {
+    int i = AP_MapData_zoneCount[kind] + 1;
+    if (i > AP_MapData_MAX_ZONES) {
+        return false;
+    }
+    AP_MapData_zoneCount[kind] = i;
+    AP_MapData_zoneX[kind][i] = x;
+    AP_MapData_zoneY[kind][i] = y;
+    AP_MapData_zoneRadius[kind][i] = radius;
+    AP_MapData_zoneFacing[kind][i] = facing;
+    return true;
+}
+
+bool AP_MapData_addSafeZone(fixed x, fixed y, fixed radius) {
+    return AP_MapData_addZone(AP_MapData_KIND_SAFE, x, y, radius, 0.0);
+}
+
+bool AP_MapData_addFort(fixed x, fixed y, fixed radius, fixed facing) {
+    return AP_MapData_addZone(AP_MapData_KIND_FORT, x, y, radius, facing);
+}
+
+point AP_MapData_getWaypoint(int index) {
+    return Point(AP_MapData_routeX[index], AP_MapData_routeY[index]);
+}
+
+point AP_MapData_getZoneCenter(int kind, int index) {
+    return Point(AP_MapData_zoneX[kind][index], AP_MapData_zoneY[kind][index]);
+}

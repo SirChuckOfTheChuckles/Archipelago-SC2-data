@@ -1,0 +1,528 @@
+// Developer tool to record map data (see AP_Triggers_MapData) by clicking on the map in-game.
+// Usage is documented in docs/map recorder.md
+include "MapData/AP_Triggers_MapData"
+include "MapData/AP_Triggers_MapDataTable"
+
+// Script names share one namespace with all natives (e.g. FormatNumber), so names here start with Recorder.
+
+// Constants
+static const string BANK_NAME = "ArchipelagoMapRecorder";
+static const string PREVIEW_UNIT = "AP_VoidRayTaldarim";
+static const int PREVIEW_COUNT = 3;
+static const fixed PREVIEW_SPEED = 3.0;
+static const int MODE_OFF = 0;
+static const int MODE_ROUTE = 1;
+static const int MODE_SAFE = 2;
+static const int MODE_FORT = 3;
+static const int MAX_TAGS = 800;
+static const fixed MIN_RADIUS = 1.0;
+static const fixed MIN_WAYPOINT_DISTANCE = 0.5;
+
+// Globals
+static bool RecorderActive = false;
+static int RecorderMode = 0;
+// Number of clicks already made for the zone being drawn
+static int RecorderPendingClicks = 0;
+static fixed RecorderPendingX;
+static fixed RecorderPendingY;
+static fixed RecorderPendingRadius;
+static int RecorderTagCount = 0;
+static int[MAX_TAGS + 1] RecorderTags;
+static bool RecorderPreviewing = false;
+static int RecorderPreviewWaypoint = 1;
+static unit[PREVIEW_COUNT + 1] RecorderPreviewUnits;
+static trigger RecorderTriggerOnClick = null;
+static trigger RecorderTriggerOnPreview;
+
+static void RecorderSay(string s) {
+    UIDisplayMessage(PlayerGroupAll(), c_messageAreaDebug, StringToText("[Recorder] " + s));
+}
+
+static string RecorderFormatNumber(fixed value) {
+    return FixedToString(value, 2);
+}
+
+static int RecorderKindFromMode(int mode) {
+    if (mode == MODE_FORT) {
+        return AP_MapData_KIND_FORT;
+    }
+    return AP_MapData_KIND_SAFE;
+}
+
+static string RecorderModeName(int mode) {
+    if (mode == MODE_ROUTE) {
+        return "route";
+    }
+    if (mode == MODE_SAFE) {
+        return "safe zone";
+    }
+    if (mode == MODE_FORT) {
+        return "fortification";
+    }
+    return "off";
+}
+
+// Drawing
+
+static void RecorderDrawTag(string s, int size, fixed x, fixed y, color c) {
+    if (RecorderTagCount >= MAX_TAGS) {
+        return;
+    }
+    TextTagCreate(StringToText(s), size, Point(x, y), 0.5, true, false, PlayerGroupAll());
+    RecorderTagCount += 1;
+    RecorderTags[RecorderTagCount] = TextTagLastCreated();
+    TextTagSetColor(RecorderTags[RecorderTagCount], c_textTagColorText, c);
+}
+
+static void RecorderDrawLine(fixed x1, fixed y1, fixed x2, fixed y2, color c) {
+    fixed length = DistanceBetweenPoints(Point(x1, y1), Point(x2, y2));
+    int steps = MinI(FixedToInt(length / 3.0), 12);
+    fixed part;
+    int i;
+    for (i = 1; i < steps; i += 1) {
+        part = IntToFixed(i) / IntToFixed(steps);
+        RecorderDrawTag("+", 14, x1 + (x2 - x1) * part, y1 + (y2 - y1) * part, c);
+    }
+}
+
+static void RecorderDrawCircle(fixed x, fixed y, fixed radius, color c) {
+    int steps = MaxI(8, MinI(FixedToInt(radius * 2.0), 32));
+    fixed angle;
+    int i;
+    for (i = 0; i < steps; i += 1) {
+        angle = 360.0 * IntToFixed(i) / IntToFixed(steps);
+        RecorderDrawTag("+", 14, x + radius * Cos(angle), y + radius * Sin(angle), c);
+    }
+}
+
+static void RecorderDrawZones(int kind, string label, color c) {
+    int i;
+    fixed x;
+    fixed y;
+    fixed radius;
+    fixed facing;
+    for (i = 1; i <= AP_MapData_zoneCount[kind]; i += 1) {
+        x = AP_MapData_zoneX[kind][i];
+        y = AP_MapData_zoneY[kind][i];
+        radius = AP_MapData_zoneRadius[kind][i];
+        RecorderDrawTag(label + IntToString(i), 24, x, y, c);
+        RecorderDrawCircle(x, y, radius, c);
+        if (kind == AP_MapData_KIND_FORT) {
+            facing = AP_MapData_zoneFacing[kind][i];
+            radius += 3.0;
+            RecorderDrawLine(x, y, x + radius * Cos(facing), y + radius * Sin(facing), c);
+            RecorderDrawTag("FRONT", 18, x + radius * Cos(facing), y + radius * Sin(facing), c);
+        }
+    }
+}
+
+static void RecorderRedraw() {
+    int i;
+    int next;
+    color routeColor = Color(30.0, 80.0, 100.0);
+    color loopColor = Color(20.0, 40.0, 60.0);
+    color pendingColor = Color(100.0, 100.0, 0.0);
+    for (i = 1; i <= RecorderTagCount; i += 1) {
+        TextTagDestroy(RecorderTags[i]);
+    }
+    RecorderTagCount = 0;
+    if (!RecorderActive) {
+        return;
+    }
+    // Labels and the zone being drawn come first so they are never dropped by the tag limit
+    if (RecorderPendingClicks >= 1) {
+        RecorderDrawTag("CENTER", 18, RecorderPendingX, RecorderPendingY, pendingColor);
+    }
+    if (RecorderPendingClicks >= 2) {
+        RecorderDrawCircle(RecorderPendingX, RecorderPendingY, RecorderPendingRadius, pendingColor);
+    }
+    for (i = 1; i <= AP_MapData_routeCount; i += 1) {
+        RecorderDrawTag(IntToString(i), 24, AP_MapData_routeX[i], AP_MapData_routeY[i], routeColor);
+    }
+    RecorderDrawZones(AP_MapData_KIND_SAFE, "SAFE ", Color(20.0, 100.0, 20.0));
+    RecorderDrawZones(AP_MapData_KIND_FORT, "FORT ", Color(100.0, 25.0, 15.0));
+    for (i = 1; i < AP_MapData_routeCount; i += 1) {
+        next = i + 1;
+        RecorderDrawLine(AP_MapData_routeX[i], AP_MapData_routeY[i], AP_MapData_routeX[next], AP_MapData_routeY[next], routeColor);
+    }
+    if (AP_MapData_routeCount >= 3) {
+        // Dimmer line for the way back to the first waypoint
+        i = AP_MapData_routeCount;
+        RecorderDrawLine(AP_MapData_routeX[i], AP_MapData_routeY[i], AP_MapData_routeX[1], AP_MapData_routeY[1], loopColor);
+    }
+}
+
+// Preview fleet
+
+static void RecorderPreviewStop() {
+    int i;
+    if (!RecorderPreviewing) {
+        return;
+    }
+    RecorderPreviewing = false;
+    TriggerEnable(RecorderTriggerOnPreview, false);
+    for (i = 1; i <= PREVIEW_COUNT; i += 1) {
+        UnitRemove(RecorderPreviewUnits[i]);
+        RecorderPreviewUnits[i] = null;
+    }
+}
+
+static void RecorderPreviewMove() {
+    int i;
+    order o = OrderTargetingPoint(AbilityCommand("move", 0), AP_MapData_getWaypoint(RecorderPreviewWaypoint));
+    for (i = 1; i <= PREVIEW_COUNT; i += 1) {
+        UnitIssueOrder(RecorderPreviewUnits[i], o, c_orderQueueReplace);
+    }
+}
+
+static void RecorderPreviewStart() {
+    int i;
+    point start;
+    if (AP_MapData_routeCount < 2) {
+        RecorderSay("The route needs at least 2 waypoints to preview.");
+        return;
+    }
+    start = AP_MapData_getWaypoint(1);
+    for (i = 1; i <= PREVIEW_COUNT; i += 1) {
+        // Neutral units, so that neither side fights them and map triggers for the user do not fire
+        UnitCreate(1, PREVIEW_UNIT, c_unitCreateIgnorePlacement, 0, start, 270.0);
+        RecorderPreviewUnits[i] = UnitLastCreated();
+        libNtve_gf_MakeUnitInvulnerable(RecorderPreviewUnits[i], true);
+        UnitSetPropertyFixed(RecorderPreviewUnits[i], c_unitPropMovementSpeed, PREVIEW_SPEED);
+    }
+    if (RecorderPreviewUnits[1] == null) {
+        RecorderSay("Could not create the preview fleet.");
+        return;
+    }
+    RecorderPreviewing = true;
+    RecorderPreviewWaypoint = 2;
+    RecorderPreviewMove();
+    TriggerEnable(RecorderTriggerOnPreview, true);
+    RecorderSay("Preview fleet started at waypoint 1. Repeat the command to remove it.");
+}
+
+bool AP_MapRecorder_onPreviewFunc(bool testConds, bool runActions) {
+    if (!RecorderPreviewing || !UnitIsAlive(RecorderPreviewUnits[1])) {
+        RecorderPreviewStop();
+        return false;
+    }
+    if (DistanceBetweenPoints(UnitGetPosition(RecorderPreviewUnits[1]), AP_MapData_getWaypoint(RecorderPreviewWaypoint)) <= 3.0) {
+        RecorderPreviewWaypoint += 1;
+        if (RecorderPreviewWaypoint > AP_MapData_routeCount) {
+            RecorderPreviewWaypoint = 1;
+        }
+        RecorderPreviewMove();
+    }
+    return true;
+}
+
+// Saving and loading
+
+static bank RecorderOpenBank() {
+    BankLoad(BANK_NAME, lib5BD4895D_gf_AP_Core_getUser());
+    return BankLastCreated();
+}
+
+static void RecorderSave() {
+    string map = AP_Core_SaveLoad_GetCurrentMapFile();
+    bank b;
+    int i;
+    int kind;
+    string prefix;
+    string value;
+    if (map == "") {
+        RecorderSay("NOT SAVED: could not find the map name.");
+        return;
+    }
+    b = RecorderOpenBank();
+    BankSectionRemove(b, map);
+    BankValueSetFromString(b, map, "RouteCount", IntToString(AP_MapData_routeCount));
+    for (i = 1; i <= AP_MapData_routeCount; i += 1) {
+        value = RecorderFormatNumber(AP_MapData_routeX[i]) + " " + RecorderFormatNumber(AP_MapData_routeY[i]);
+        BankValueSetFromString(b, map, "Route" + IntToString(i), value);
+    }
+    for (kind = AP_MapData_KIND_SAFE; kind <= AP_MapData_KIND_FORT; kind += 1) {
+        prefix = "Safe";
+        if (kind == AP_MapData_KIND_FORT) {
+            prefix = "Fort";
+        }
+        BankValueSetFromString(b, map, prefix + "Count", IntToString(AP_MapData_zoneCount[kind]));
+        for (i = 1; i <= AP_MapData_zoneCount[kind]; i += 1) {
+            value = RecorderFormatNumber(AP_MapData_zoneX[kind][i]) + " " + RecorderFormatNumber(AP_MapData_zoneY[kind][i]);
+            value = value + " " + RecorderFormatNumber(AP_MapData_zoneRadius[kind][i]);
+            if (kind == AP_MapData_KIND_FORT) {
+                value = value + " " + RecorderFormatNumber(AP_MapData_zoneFacing[kind][i]);
+            }
+            BankValueSetFromString(b, map, prefix + IntToString(i), value);
+        }
+    }
+    BankSave(b);
+    RecorderSay("Saved " + map + " to " + BANK_NAME + ".SC2Bank.");
+}
+
+static bool RecorderLoadBank(string map) {
+    bank b = RecorderOpenBank();
+    int count;
+    int i;
+    int kind;
+    string prefix;
+    string value;
+    if (!BankKeyExists(b, map, "RouteCount")) {
+        return false;
+    }
+    AP_MapData_clear();
+    count = StringToInt(BankValueGetAsString(b, map, "RouteCount"));
+    for (i = 1; i <= count; i += 1) {
+        value = BankValueGetAsString(b, map, "Route" + IntToString(i));
+        AP_MapData_addWaypoint(StringToFixed(StringWord(value, 1)), StringToFixed(StringWord(value, 2)));
+    }
+    for (kind = AP_MapData_KIND_SAFE; kind <= AP_MapData_KIND_FORT; kind += 1) {
+        prefix = "Safe";
+        if (kind == AP_MapData_KIND_FORT) {
+            prefix = "Fort";
+        }
+        count = StringToInt(BankValueGetAsString(b, map, prefix + "Count"));
+        for (i = 1; i <= count; i += 1) {
+            value = BankValueGetAsString(b, map, prefix + IntToString(i));
+            AP_MapData_addZone(
+                kind,
+                StringToFixed(StringWord(value, 1)),
+                StringToFixed(StringWord(value, 2)),
+                StringToFixed(StringWord(value, 3)),
+                StringToFixed(StringWord(value, 4))
+            );
+        }
+    }
+    return true;
+}
+
+static void RecorderLoad() {
+    string map = AP_Core_SaveLoad_GetCurrentMapFile();
+    if (RecorderLoadBank(map)) {
+        RecorderSay("Loaded your last save for " + map + ".");
+    }
+    else if (AP_MapData_load(map)) {
+        RecorderSay("Loaded the data shipped with the mod for " + map + ".");
+    }
+    else {
+        RecorderSay("Nothing recorded yet for " + map + ".");
+    }
+}
+
+// Commands
+
+static void RecorderSayStatus() {
+    RecorderSay("Mode: " + RecorderModeName(RecorderMode)
+        + ". Waypoints: " + IntToString(AP_MapData_routeCount)
+        + ", safe zones: " + IntToString(AP_MapData_zoneCount[AP_MapData_KIND_SAFE])
+        + ", fortifications: " + IntToString(AP_MapData_zoneCount[AP_MapData_KIND_FORT]));
+    RecorderSay("Type -rec and then: route, safe, fort, undo, clear, preview, save, load, off");
+}
+
+static void RecorderSetMode(int mode) {
+    RecorderMode = mode;
+    RecorderPendingClicks = 0;
+    TriggerEnable(RecorderTriggerOnClick, mode != MODE_OFF);
+    RecorderRedraw();
+    if (mode == MODE_ROUTE) {
+        RecorderSay("Route: left-click the waypoints in order.");
+    }
+    else if (mode == MODE_SAFE) {
+        RecorderSay("Safe zone: left-click the center, then the edge.");
+    }
+    else if (mode == MODE_FORT) {
+        RecorderSay("Fortification: left-click the center, then the edge, then the direction it faces.");
+    }
+}
+
+static void RecorderUndo() {
+    int kind = RecorderKindFromMode(RecorderMode);
+    if (RecorderMode == MODE_OFF) {
+        RecorderSay("Pick route, safe or fort first.");
+        return;
+    }
+    if (RecorderPendingClicks > 0) {
+        RecorderPendingClicks -= 1;
+        RecorderSay("Undid the last click.");
+    }
+    else if (RecorderMode == MODE_ROUTE && AP_MapData_routeCount > 0) {
+        RecorderPreviewStop();
+        AP_MapData_routeCount -= 1;
+        RecorderSay("Removed the last waypoint.");
+    }
+    else if (RecorderMode != MODE_ROUTE && AP_MapData_zoneCount[kind] > 0) {
+        AP_MapData_zoneCount[kind] -= 1;
+        RecorderSay("Removed the last " + RecorderModeName(RecorderMode) + ".");
+    }
+    else {
+        RecorderSay("Nothing to undo.");
+    }
+    RecorderRedraw();
+}
+
+static void RecorderClear() {
+    if (RecorderMode == MODE_OFF) {
+        RecorderSay("Pick route, safe or fort first.");
+        return;
+    }
+    RecorderPendingClicks = 0;
+    if (RecorderMode == MODE_ROUTE) {
+        RecorderPreviewStop();
+        AP_MapData_clearRoute();
+    }
+    else {
+        AP_MapData_clearZones(RecorderKindFromMode(RecorderMode));
+    }
+    RecorderRedraw();
+    RecorderSay("Cleared: " + RecorderModeName(RecorderMode) + ". Your saved file is unchanged until you save again.");
+}
+
+static void RecorderStop() {
+    RecorderPreviewStop();
+    RecorderActive = false;
+    RecorderSetMode(MODE_OFF);
+    RecorderSay("Recorder off. Unsaved changes are lost.");
+}
+
+bool AP_MapRecorder_onChatFunc(bool testConds, bool runActions) {
+    string command;
+    if (StringWord(EventChatMessage(false), 1) != "-rec") {
+        return false;
+    }
+    if (!libABFE498B_gv_aP_Triggers_DebugMode) {
+        return false;
+    }
+    command = StringWord(EventChatMessage(false), 2);
+    if (command == "off") {
+        if (RecorderActive) {
+            RecorderStop();
+        }
+        return true;
+    }
+    if (RecorderTriggerOnClick == null) {
+        // Only listen to clicks once the recorder is used, so that normal games never do
+        RecorderTriggerOnClick = TriggerCreate("AP_MapRecorder_onClickFunc");
+        TriggerAddEventMouseClicked(RecorderTriggerOnClick, c_playerAny, c_mouseButtonLeft, true);
+        TriggerEnable(RecorderTriggerOnClick, false);
+    }
+    if (!RecorderActive) {
+        RecorderActive = true;
+        RecorderLoad();
+        RecorderRedraw();
+    }
+    if (command == "route") {
+        RecorderSetMode(MODE_ROUTE);
+    }
+    else if (command == "safe") {
+        RecorderSetMode(MODE_SAFE);
+    }
+    else if (command == "fort") {
+        RecorderSetMode(MODE_FORT);
+    }
+    else if (command == "undo") {
+        RecorderUndo();
+    }
+    else if (command == "clear") {
+        RecorderClear();
+    }
+    else if (command == "preview") {
+        if (RecorderPreviewing) {
+            RecorderPreviewStop();
+            RecorderSay("Preview fleet removed.");
+        }
+        else {
+            RecorderPreviewStart();
+        }
+    }
+    else if (command == "save") {
+        RecorderSave();
+    }
+    else if (command == "load") {
+        RecorderPreviewStop();
+        RecorderPendingClicks = 0;
+        RecorderLoad();
+        RecorderRedraw();
+    }
+    else {
+        RecorderSayStatus();
+    }
+    return true;
+}
+
+// Clicks
+
+static void RecorderAddWaypoint(fixed x, fixed y) {
+    int last = AP_MapData_routeCount;
+    if (last > 0 && DistanceBetweenPoints(AP_MapData_getWaypoint(last), Point(x, y)) < MIN_WAYPOINT_DISTANCE) {
+        // Double click
+        return;
+    }
+    if (!AP_MapData_addWaypoint(x, y)) {
+        RecorderSay("The route is full.");
+        return;
+    }
+    RecorderSay("Waypoint " + IntToString(AP_MapData_routeCount) + " at " + RecorderFormatNumber(x) + ", " + RecorderFormatNumber(y));
+}
+
+static void RecorderFinishZone(fixed facing) {
+    int kind = RecorderKindFromMode(RecorderMode);
+    RecorderPendingClicks = 0;
+    if (!AP_MapData_addZone(kind, RecorderPendingX, RecorderPendingY, RecorderPendingRadius, facing)) {
+        RecorderSay("No room for another " + RecorderModeName(RecorderMode) + ".");
+        return;
+    }
+    RecorderSay("Added " + RecorderModeName(RecorderMode) + " " + IntToString(AP_MapData_zoneCount[kind])
+        + ", radius " + RecorderFormatNumber(RecorderPendingRadius));
+}
+
+static void RecorderAddZoneClick(fixed x, fixed y) {
+    point center = Point(RecorderPendingX, RecorderPendingY);
+    fixed distance;
+    if (RecorderPendingClicks == 0) {
+        RecorderPendingX = x;
+        RecorderPendingY = y;
+        RecorderPendingClicks = 1;
+        RecorderSay("Center set. Now click the edge.");
+        return;
+    }
+    distance = DistanceBetweenPoints(center, Point(x, y));
+    if (distance < MIN_RADIUS) {
+        // Double click, or too close to the center to give a direction
+        return;
+    }
+    if (RecorderPendingClicks == 1) {
+        RecorderPendingRadius = distance;
+        if (RecorderMode == MODE_SAFE) {
+            RecorderFinishZone(0.0);
+            return;
+        }
+        RecorderPendingClicks = 2;
+        RecorderSay("Radius " + RecorderFormatNumber(distance) + ". Now click in the direction the defenses face.");
+        return;
+    }
+    RecorderFinishZone(AngleBetweenPoints(center, Point(x, y)));
+}
+
+bool AP_MapRecorder_onClickFunc(bool testConds, bool runActions) {
+    fixed x = EventMouseClickedPosXWorld();
+    fixed y = EventMouseClickedPosYWorld();
+    if (RecorderMode == MODE_OFF || !RegionContainsPoint(RegionEntireMap(), Point(x, y))) {
+        return false;
+    }
+    if (RecorderMode == MODE_ROUTE) {
+        RecorderAddWaypoint(x, y);
+    }
+    else {
+        RecorderAddZoneClick(x, y);
+    }
+    RecorderRedraw();
+    return true;
+}
+
+void AP_MapRecorder_init() {
+    trigger onChat = TriggerCreate("AP_MapRecorder_onChatFunc");
+    TriggerAddEventChatMessage(onChat, c_playerAny, "-rec", false);
+    RecorderTriggerOnPreview = TriggerCreate("AP_MapRecorder_onPreviewFunc");
+    TriggerAddEventTimePeriodic(RecorderTriggerOnPreview, 0.5, c_timeGame);
+    TriggerEnable(RecorderTriggerOnPreview, false);
+}
